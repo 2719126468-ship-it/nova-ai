@@ -24,6 +24,16 @@ const generationLimiter = rateLimit({
   keyGenerator: (req) => 'user:' + req.user.id,
   message: { error: 'AI_RATE_LIMITED', message: '发送过于频繁，请稍后再试。' },
 });
+const generationIpLimiter = config.trustProxyHops === null ? null : rateLimit({
+  windowMs: 60 * 1000,
+  limit: config.aiGenerationIpLimit,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'AI_IP_RATE_LIMITED', message: '来自当前网络的 AI 请求过于频繁，请稍后再试。' },
+});
+const generationLimiters = generationIpLimiter
+  ? [generationLimiter, generationIpLimiter]
+  : [generationLimiter];
 const messageSchema = z.object({
   content: z.string().trim().min(1).max(20000),
 });
@@ -489,7 +499,7 @@ router.patch('/:id', (req, res) => {
   res.json({ conversation: findConversation(Number(req.params.id), req.user.id) });
 });
 
-router.post('/:id/messages', generationLimiter, async (req, res, next) => {
+router.post('/:id/messages', ...generationLimiters, async (req, res, next) => {
   try {
     if (!isPositiveId(req.params.id)) {
       return res.status(400).json({ error: 'INVALID_ID', message: '对话编号无效。' });
@@ -577,7 +587,7 @@ router.post('/:id/messages', generationLimiter, async (req, res, next) => {
   }
 });
 
-router.post('/:id/messages/stream', generationLimiter, async (req, res, next) => {
+router.post('/:id/messages/stream', ...generationLimiters, async (req, res, next) => {
   if (!isPositiveId(req.params.id)) {
     return res.status(400).json({ error: 'INVALID_ID', message: '对话编号无效。' });
   }
@@ -637,7 +647,7 @@ router.post('/:id/messages/stream', generationLimiter, async (req, res, next) =>
   return streamAssistantResponse(res, prompt, pending, generationKey, { modelId: selectedModel.id, usageRecord, contextPolicy: promptResult.contextPolicy });
 });
 
-router.put('/:id/messages/:messageId/stream', generationLimiter, async (req, res, next) => {
+router.put('/:id/messages/:messageId/stream', ...generationLimiters, async (req, res, next) => {
   if (!isPositiveId(req.params.id) || !isPositiveId(req.params.messageId)) {
     return res.status(400).json({ error: 'INVALID_ID', message: '对话或消息编号无效。' });
   }
@@ -767,7 +777,7 @@ router.put('/:id/messages/:messageId/stream', generationLimiter, async (req, res
 });
 
 
-router.post('/:id/messages/:messageId/retry/stream', generationLimiter, async (req, res, next) => {
+router.post('/:id/messages/:messageId/retry/stream', ...generationLimiters, async (req, res, next) => {
   if (!isPositiveId(req.params.id) || !isPositiveId(req.params.messageId)) {
     return res.status(400).json({ error: 'INVALID_ID', message: '对话或消息编号无效。' });
   }

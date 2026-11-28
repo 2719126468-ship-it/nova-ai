@@ -12,6 +12,11 @@ export const config = {
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4000),
   webOrigins: (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map((origin) => origin.trim()).filter(Boolean),
+  // Only trust forwarded client addresses when the deployment explicitly declares its proxy hop count.
+  trustProxyHops: process.env.TRUST_PROXY_HOPS === undefined || process.env.TRUST_PROXY_HOPS.trim() === ''
+    ? null
+    : Number(process.env.TRUST_PROXY_HOPS),
+  aiGenerationIpLimit: Number(process.env.AI_GENERATION_IP_LIMIT || 30),
   sessionSecret: process.env.SESSION_SECRET || '',
   dbPath: process.env.DB_PATH ? resolveDbPath(process.env.DB_PATH) : defaultDb,
   aiBaseUrl: (process.env.AI_BASE_URL || '').replace(/\/+$/, ''),
@@ -42,6 +47,12 @@ export function assertConfig() {
   }
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
     throw new Error('PORT must be a valid TCP port.');
+  }
+  if (config.trustProxyHops !== null && (!Number.isInteger(config.trustProxyHops) || config.trustProxyHops < 0 || config.trustProxyHops > 32)) {
+    throw new Error('TRUST_PROXY_HOPS must be an integer between 0 and 32 when configured.');
+  }
+  if (!Number.isInteger(config.aiGenerationIpLimit) || config.aiGenerationIpLimit < 1 || config.aiGenerationIpLimit > 1000) {
+    throw new Error('AI_GENERATION_IP_LIMIT must be an integer between 1 and 1000.');
   }
   if (config.providerEncryptionKey && config.providerEncryptionKey.length < 32) {
     throw new Error('PROVIDER_ENCRYPTION_KEY must contain at least 32 characters when configured.');
