@@ -21,6 +21,8 @@ NOVA 采用单进程部署：Express API 同时提供 `/api/v1` 与生产前端�
 | `SESSION_SECRET` | 是 | ≥ 32 字符随机值；泄露等同于会话伪造 |
 | `PROVIDER_ENCRYPTION_KEY` | 管理 Provider 时必需 | ≥ 32 字符；用于 AES-256-GCM。丢失后数据库中的 Provider 密钥无法解密 |
 | `DB_PATH` | 否 | 默认 `server/data/nova.sqlite`；相对路径一律相对仓库根目录解析（API、`npm run -w server` 与脚本指向同一文件），生产建议用绝对路径放到持久卷 |
+| `TRUST_PROXY_HOPS` | 否 | 显式声明可信反向代理跳数后才启用 AI 生成 IP 限流；`0` 表示直连，正整数表示固定代理跳数；留空则保持代理信任关闭且不启用额外 IP 限流 |
+| `AI_GENERATION_IP_LIMIT` | 否 | 每个客户端 IP 每分钟 AI 生成请求数，默认 30；与现有每用户 6 次/分钟限制同时生效 |
 | `WEB_ORIGIN` | 是 | 允许的前端来源，逗号分隔；生产必须是 HTTPS 正式域名 |
 | `AI_PROVIDERS_JSON` / `AI_BASE_URL` 等 | 否 | 环境 Provider，优先于数据库托管 Provider 且只读 |
 | `RESEARCH_SEARCH_PROVIDER` + `RESEARCH_SEARCH_URL` 或 `BRAVE_SEARCH_API_KEY` | 否 | 未配置时 Research 搜索返回 `RESEARCH_SEARCH_NOT_CONFIGURED`，不会伪造结果 |
@@ -33,7 +35,9 @@ NOVA 采用单进程部署：Express API 同时提供 `/api/v1` 与生产前端�
 ## 3. 反向代理与 HTTPS
 
 - 终止 TLS 的代理（Nginx / Caddy / Cloudflare Tunnel）负责 HTTPS；应用只监听内网端口。
-- 当前限流按进程内存与用户 ID 计数，未启用 IP 维度限流。启用 IP 限流前必须先配置 `app.set('trust proxy', …)` 并确认可信代理跳数，否则所有访问者会被计为同一来源。
+- AI 生成保留现有每用户 6 次/分钟限制；额外的每 IP 限流默认关闭，只有显式设置 `TRUST_PROXY_HOPS` 后才启用（默认 `AI_GENERATION_IP_LIMIT=30` 次/分钟）。
+- 直接暴露应用时设置 `TRUST_PROXY_HOPS=0`，此时只使用 TCP 对端地址并忽略 `X-Forwarded-For`。若前面恰有一个可信反向代理，设置 `TRUST_PROXY_HOPS=1`；代理必须覆盖或安全追加真实客户端地址，且应用端口不能绕过代理直接暴露。
+- 多级代理必须设置准确且固定的跳数。若代理链长度不固定、代理未清洗转发头或拓扑尚未确认，请保持变量留空；这样 Express 不信任转发头，额外 IP 限流不启用，现有每用户限制仍然生效。不要使用 `trust proxy=true` 或盲目猜测跳数，否则可能允许 IP 伪造或把所有访客误判为同一 IP。
 - Cookie 为 `HttpOnly`、`SameSite=Strict`、`Path=/api`，生产自动 `Secure`；前后端必须同站部署，跨站部署会使会话失效。
 
 ## 4. 安全响应头

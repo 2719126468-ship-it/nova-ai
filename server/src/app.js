@@ -57,6 +57,7 @@ function getModelCatalog() {
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxyHops ?? false);
   app.use(helmet({
     contentSecurityPolicy: { useDefaults: false, directives: apiCspDirectives },
     crossOriginEmbedderPolicy: false,
