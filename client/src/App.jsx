@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import Shell from './components/Shell';
 import { AdminRoute, ProtectedRoute } from './components/ProtectedRoute';
 
@@ -28,6 +28,11 @@ function RouteLoading() {
   return <div className="route-loading" role="status" aria-live="polite">正在加载页面…</div>;
 }
 
+function KeyedDocumentEditor() {
+  const { id } = useParams();
+  return <DocumentEditor key={id} />;
+}
+
 export default function App() {
   return <BrowserRouter>
     <Suspense fallback={<RouteLoading />}>
@@ -49,7 +54,7 @@ export default function App() {
             <Route path="studio" element={<Studio />} />
             <Route path="studio/:id" element={<StudioEditor />} />
             <Route path="documents" element={<Documents />} />
-            <Route path="documents/:id" element={<DocumentEditor />} />
+            <Route path="documents/:id" element={<KeyedDocumentEditor />} />
             <Route path="project-context" element={<ProjectContext />} />
             <Route path="project-context/:id" element={<ProjectContextEditor />} />
             <Route path="account" element={<Account />} />
