@@ -315,7 +315,7 @@ async function main() {
       && response.request().method() === 'PUT'
       && response.request().postData()?.includes(inFlightMarker)
       && !response.request().postData()?.includes(queuedMarker)
-    ));
+    )).catch((error) => ({ waitError: error }));
     await page.click('textarea[aria-label="Markdown 文档内容"]');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\\n\\n' + inFlightMarker);
@@ -324,10 +324,12 @@ async function main() {
       response.url().includes(documentEndpoint)
       && response.request().method() === 'PUT'
       && response.request().postData()?.includes(queuedMarker)
-    ));
+    )).catch((error) => ({ waitError: error }));
     await page.keyboard.type('\\n\\n' + queuedMarker);
     await page.click('.document-editor-topbar .back-link');
     const [firstSaved, queuedSaved] = await Promise.all([firstSaveResponse, queuedSaveResponse]);
+    if (firstSaved.waitError) throw firstSaved.waitError;
+    if (queuedSaved.waitError) throw queuedSaved.waitError;
     check('Document flushes a pending save before in-app navigation', firstSaved.status() === 200 && page.url().endsWith('/documents'));
     check('Document queues edits made during an in-flight save', queuedSaved.status() === 200);
     await page.goto(documentUrl, { waitUntil: 'domcontentloaded' });
