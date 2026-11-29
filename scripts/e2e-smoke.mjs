@@ -290,6 +290,52 @@ async function main() {
     const persisted = await page.$eval('textarea[aria-label="Markdown 文档内容"]', (node) => node.value);
     check('Saved document content survives a reload', persisted.includes(stamp), persisted.slice(0, 60));
 
+    // Leaving the editor before the debounce expires must flush the draft.
+    // Delay the first PUT to exercise edits made while an autosave is in flight.
+    const documentId = new URL(documentUrl).pathname.split('/').pop();
+    const documentEndpoint = '/api/v1/documents/' + documentId;
+    const inFlightMarker = 'E2E-IN-FLIGHT-' + Date.now();
+    const queuedMarker = 'E2E-NAV-QUEUE-' + Date.now();
+    let firstPutInterceptedResolve;
+    const firstPutIntercepted = new Promise((resolve) => { firstPutInterceptedResolve = resolve; });
+    let delayedFirstPut = false;
+    const delayFirstPut = async (incoming) => {
+      if (!delayedFirstPut && incoming.method() === 'PUT' && incoming.url().includes(documentEndpoint)) {
+        delayedFirstPut = true;
+        firstPutInterceptedResolve();
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+      await incoming.continue();
+    };
+    await page.setRequestInterception(true);
+    page.on('request', delayFirstPut);
+    const firstSaveResponse = page.waitForResponse((response) => (
+      response.url().includes(documentEndpoint)
+      && response.request().method() === 'PUT'
+      && response.request().postData()?.includes(inFlightMarker)
+      && !response.request().postData()?.includes(queuedMarker)
+    ));
+    await page.click('textarea[aria-label="Markdown 文档内容"]');
+    await page.keyboard.press('End');
+    await page.keyboard.type('\\n\\n' + inFlightMarker);
+    await firstPutIntercepted;
+    const queuedSaveResponse = page.waitForResponse((response) => (
+      response.url().includes(documentEndpoint)
+      && response.request().method() === 'PUT'
+      && response.request().postData()?.includes(queuedMarker)
+    ));
+    await page.keyboard.type('\\n\\n' + queuedMarker);
+    await page.click('.document-editor-topbar .back-link');
+    const [firstSaved, queuedSaved] = await Promise.all([firstSaveResponse, queuedSaveResponse]);
+    check('Document flushes a pending save before in-app navigation', firstSaved.status() === 200 && page.url().endsWith('/documents'));
+    check('Document queues edits made during an in-flight save', queuedSaved.status() === 200);
+    page.off('request', delayFirstPut);
+    await page.setRequestInterception(false);
+    await page.goto(documentUrl, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('textarea[aria-label="Markdown 文档内容"]');
+    const navigatedDraft = await page.$eval('textarea[aria-label="Markdown 文档内容"]', (node) => node.value);
+    check('Document restores all edits after immediate navigation', navigatedDraft.includes(inFlightMarker) && navigatedDraft.includes(queuedMarker));
+
     // Archive round-trip from the editor and the list view.
     const archived = await page.evaluate(async () => {
       const button = [...document.querySelectorAll('.document-editor-actions button')]
