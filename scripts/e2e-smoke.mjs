@@ -316,7 +316,7 @@ async function main() {
       && !response.request().postData()?.includes(queuedMarker)
     ));
     await page.click('textarea[aria-label="Markdown 文档内容"]');
-    await page.keyboard.press('End');
+    await page.keyboard.press('Control+End');
     await page.keyboard.type('\n\n' + inFlightMarker);
     await firstPutIntercepted;
     const queuedSaveResponse = page.waitForResponse((response) => (
