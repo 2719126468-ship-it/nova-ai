@@ -317,14 +317,14 @@ async function main() {
     ));
     await page.click('textarea[aria-label="Markdown 文档内容"]');
     await page.keyboard.press('End');
-    await page.keyboard.type('\\n\\n' + inFlightMarker);
+    await page.keyboard.type('\n\n' + inFlightMarker);
     await firstPutIntercepted;
     const queuedSaveResponse = page.waitForResponse((response) => (
       response.url().includes(documentEndpoint)
       && response.request().method() === 'PUT'
       && response.request().postData()?.includes(queuedMarker)
     ));
-    await page.keyboard.type('\\n\\n' + queuedMarker);
+    await page.keyboard.type('\n\n' + queuedMarker);
     await page.click('.document-editor-topbar .back-link');
     const [firstSaved, queuedSaved] = await Promise.all([firstSaveResponse, queuedSaveResponse]);
     check('Document flushes a pending save before in-app navigation', firstSaved.status() === 200 && page.url().endsWith('/documents'));
