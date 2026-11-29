@@ -317,7 +317,9 @@ async function main() {
       && !response.request().postData()?.includes(queuedMarker)
     )).catch((error) => ({ waitError: error }));
     await page.click('textarea[aria-label="Markdown 文档内容"]');
-    await page.keyboard.press('Control+End');
+    await page.keyboard.down('Control');
+    await page.keyboard.press('End');
+    await page.keyboard.up('Control');
     await page.keyboard.type('\\n\\n' + inFlightMarker);
     await page.waitForFunction(() => window.__novaFirstDocumentPutStarted === true, { timeout: 15000 });
     const queuedSaveResponse = page.waitForResponse((response) => (
