@@ -194,6 +194,7 @@ export function DocumentEditor() {
   const versionRef = useRef(0);
   const savedSnapshotRef = useRef(EMPTY_SNAPSHOT);
   const savingRef = useRef(false);
+  const queuedSnapshotRef = useRef(null);
   const failedSnapshotRef = useRef(null);
   const currentDraft = { title, content, projectId: projectId ? Number(projectId) : null };
   const dirty = Boolean(document) && makeSnapshot(currentDraft) !== savedSnapshotRef.current;
@@ -252,11 +253,18 @@ export function DocumentEditor() {
   }, [numericId]);
 
   const persist = useCallback(async (target) => {
-    if (savingRef.current || !target.title.trim() || conflict) return;
+    if (!target.title.trim() || conflict) return;
+    if (savingRef.current) {
+      // Keep only the newest draft; it will be written after the in-flight
+      // version-checked request completes, even if the editor is unmounted.
+      queuedSnapshotRef.current = target;
+      return;
+    }
     savingRef.current = true;
     setSaving(true);
     setSaveStatus('saving');
     setError('');
+    let blockedByConflict = false;
     try {
       const result = await api('/api/v1/documents/' + numericId, {
         method: 'PUT',
@@ -272,6 +280,7 @@ export function DocumentEditor() {
       setSaveStatus('saved');
     } catch (cause) {
       if (cause.code === 'DOCUMENT_VERSION_CONFLICT') {
+        blockedByConflict = true;
         setConflict({ currentVersion: cause.currentVersion, message: cause.message });
         setSaveStatus('conflict');
       } else {
@@ -280,10 +289,29 @@ export function DocumentEditor() {
         setSaveStatus('error');
       }
     } finally {
+      const queued = queuedSnapshotRef.current;
+      queuedSnapshotRef.current = null;
       savingRef.current = false;
+      if (!blockedByConflict && queued && makeSnapshot(queued) !== savedSnapshotRef.current) {
+        // The first request may have saved an older snapshot while the user
+        // continued typing. Serialize the latest draft with the new version.
+        void persist(queued);
+        return;
+      }
       setSaving(false);
     }
   }, [conflict, numericId]);
+
+  const flushDraft = useCallback((event) => {
+    const nextFocus = event.relatedTarget;
+    if (nextFocus && event.currentTarget.contains(nextFocus)) return;
+    if (!document || loading || !dirty || conflict || !title.trim()) return;
+    void persist({
+      title: title.trim(),
+      content,
+      projectId: projectId ? Number(projectId) : null,
+    });
+  }, [document, loading, dirty, conflict, title, content, projectId, persist]);
 
   useEffect(() => {
     if (!document || loading || !dirty || saving || conflict) return undefined;
@@ -435,7 +463,7 @@ export function DocumentEditor() {
       <div><strong>这篇文档已经在其他位置更新。</strong><p>{conflict.message} 你当前的本地内容仍保留在编辑器中。</p></div>
       <div><Button variant="outline" onClick={saveAsCopy} disabled={copying}>{copying ? '正在创建…' : '将本地内容另存为副本'}</Button><Button onClick={reloadLatest}>读取最新版本</Button></div>
     </div>}
-    <section className="document-editor-shell">
+    <section className="document-editor-shell" onBlurCapture={flushDraft}>
       <div className="document-editor-meta">
         <span>DOCUMENT / {String(document.id).padStart(5, '0')}</span>
         <span>VERSION {version}</span>
