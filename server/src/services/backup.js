@@ -82,25 +82,124 @@ export async function backupDatabase({ dbPath, outDir, keep = 7 }) {
  * is moved aside (never deleted) so an operator can roll back.
  */
 export function restoreDatabase({ backupFile, dbPath, keepCurrent = true }) {
-  const report = verifyDatabase(backupFile);
-  if (!report.ok) throw new Error('RESTORE_INTEGRITY_FAILED: ' + report.integrity);
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  let previous = null;
-  if (fs.existsSync(dbPath)) {
-    if (!keepCurrent) {
-      fs.rmSync(dbPath, { force: true });
-    } else {
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      previous = dbPath + '.pre-restore-' + stamp;
-      fs.renameSync(dbPath, previous);
+  if (!backupFile || !dbPath || dbPath === ':memory:') {
+    throw new Error('RESTORE_UNSUPPORTED: a file-backed database and backup are required.');
+  }
+
+  const sourceFile = path.resolve(backupFile);
+  const targetFile = path.resolve(dbPath);
+  if (sourceFile === targetFile) {
+    throw new Error('RESTORE_SOURCE_IS_TARGET: backup and database paths must differ.');
+  }
+  if (!fs.existsSync(sourceFile)) throw new Error('DATABASE_NOT_FOUND: ' + sourceFile);
+
+  fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const restoreId = crypto.randomBytes(8).toString('hex');
+  const stagedFile = targetFile + '.restore-' + restoreId + '.tmp';
+  const previousFile = targetFile + '.pre-restore-' + stamp + '-' + restoreId;
+  const sidecarSuffixes = ['-wal', '-shm'];
+  const movedSidecars = [];
+  let movedMain = false;
+  let installed = false;
+  let hasPrevious = false;
+  let stagedCreated = false;
+
+  try {
+    // Copy and verify in the same directory first. A bad/incomplete backup must
+    // never move or otherwise alter the configured database.
+    if (fs.existsSync(stagedFile)) throw new Error('RESTORE_STAGING_PATH_EXISTS: ' + stagedFile);
+    try {
+      fs.copyFileSync(sourceFile, stagedFile, fs.constants.COPYFILE_EXCL);
+      stagedCreated = true;
+    } catch (error) {
+      // copyFile may leave a partial destination after an I/O error. The random
+      // path was checked above and is owned by this restore attempt.
+      if (fs.existsSync(stagedFile)) fs.rmSync(stagedFile, { force: true });
+      throw error;
+    }
+    const staged = verifyDatabase(stagedFile, { cleanupSidecars: true });
+    if (!staged.ok) throw new Error('RESTORE_INTEGRITY_FAILED: ' + staged.integrity);
+
+    // Keep the live database and its WAL state together as one rollback point.
+    // The API must be stopped before restore, but preserving sidecars also makes
+    // the rollback copy safe if a clean shutdown left them behind.
+    if (fs.existsSync(targetFile) || sidecarSuffixes.some((suffix) => fs.existsSync(targetFile + suffix))) {
+      if (fs.existsSync(previousFile) || sidecarSuffixes.some((suffix) => fs.existsSync(previousFile + suffix))) {
+        throw new Error('RESTORE_ROLLBACK_PATH_EXISTS: ' + previousFile);
+      }
+      if (fs.existsSync(targetFile)) {
+        fs.renameSync(targetFile, previousFile);
+        movedMain = true;
+        hasPrevious = true;
+      }
+      for (const suffix of sidecarSuffixes) {
+        const currentSidecar = targetFile + suffix;
+        if (fs.existsSync(currentSidecar)) {
+          fs.renameSync(currentSidecar, previousFile + suffix);
+          movedSidecars.push(suffix);
+          hasPrevious = true;
+        }
+      }
+    }
+
+    // Both paths are in the same directory, so the verified replacement is an
+    // atomic rename rather than a copy over the configured database.
+    fs.renameSync(stagedFile, targetFile);
+    installed = true;
+
+    const restored = verifyDatabase(targetFile);
+    if (!restored.ok) throw new Error('RESTORE_VERIFY_FAILED: ' + restored.integrity);
+
+    let retainedPrevious = hasPrevious ? previousFile : null;
+    if (!keepCurrent && retainedPrevious) {
+      // Discard the rollback point only after the replacement has passed its
+      // post-install integrity check. If cleanup is blocked, report the retained
+      // path rather than risking the successfully restored database.
+      try {
+        for (const suffix of sidecarSuffixes) fs.rmSync(previousFile + suffix, { force: true });
+        if (movedMain) fs.rmSync(previousFile, { force: true });
+      } catch {
+        // A leftover rollback file is safer than turning a successful restore
+        // into a partially destructive failure.
+      }
+      if (!fs.existsSync(previousFile) && !sidecarSuffixes.some((suffix) => fs.existsSync(previousFile + suffix))) {
+        retainedPrevious = null;
+      }
+    }
+
+    return { restoredTo: targetFile, previousFile: retainedPrevious, ...restored };
+  } catch (error) {
+    const rollbackFailures = [];
+    const attemptRollback = (operation) => {
+      try { operation(); } catch (rollbackError) { rollbackFailures.push(rollbackError.message); }
+    };
+
+    if (installed) {
+      attemptRollback(() => fs.rmSync(targetFile, { force: true }));
+      for (const suffix of sidecarSuffixes) {
+        attemptRollback(() => fs.rmSync(targetFile + suffix, { force: true }));
+      }
+    }
+    if (movedMain && fs.existsSync(previousFile)) {
+      attemptRollback(() => fs.renameSync(previousFile, targetFile));
+    }
+    for (const suffix of movedSidecars) {
+      const savedSidecar = previousFile + suffix;
+      if (fs.existsSync(savedSidecar)) {
+        attemptRollback(() => fs.renameSync(savedSidecar, targetFile + suffix));
+      }
+    }
+
+    if (rollbackFailures.length) {
+      error.message += '; RESTORE_ROLLBACK_FAILED: ' + rollbackFailures.join('; ');
+    }
+    throw error;
+  } finally {
+    if (stagedCreated) {
+      for (const file of [stagedFile, stagedFile + '-wal', stagedFile + '-shm']) {
+        try { fs.rmSync(file, { force: true }); } catch { /* best-effort staging cleanup */ }
+      }
     }
   }
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = dbPath + suffix;
-    if (fs.existsSync(sidecar)) fs.rmSync(sidecar, { force: true });
-  }
-  fs.copyFileSync(backupFile, dbPath);
-  const restored = verifyDatabase(dbPath);
-  if (!restored.ok) throw new Error('RESTORE_VERIFY_FAILED: ' + restored.integrity);
-  return { restoredTo: dbPath, previousFile: previous, ...restored };
 }
