@@ -103,11 +103,21 @@ export function restoreDatabase({ backupFile, dbPath, keepCurrent = true }) {
   let movedMain = false;
   let installed = false;
   let hasPrevious = false;
+  let stagedCreated = false;
 
   try {
     // Copy and verify in the same directory first. A bad/incomplete backup must
     // never move or otherwise alter the configured database.
-    fs.copyFileSync(sourceFile, stagedFile, fs.constants.COPYFILE_EXCL);
+    if (fs.existsSync(stagedFile)) throw new Error('RESTORE_STAGING_PATH_EXISTS: ' + stagedFile);
+    try {
+      fs.copyFileSync(sourceFile, stagedFile, fs.constants.COPYFILE_EXCL);
+      stagedCreated = true;
+    } catch (error) {
+      // copyFile may leave a partial destination after an I/O error. The random
+      // path was checked above and is owned by this restore attempt.
+      if (fs.existsSync(stagedFile)) fs.rmSync(stagedFile, { force: true });
+      throw error;
+    }
     const staged = verifyDatabase(stagedFile, { cleanupSidecars: true });
     if (!staged.ok) throw new Error('RESTORE_INTEGRITY_FAILED: ' + staged.integrity);
 
@@ -186,8 +196,10 @@ export function restoreDatabase({ backupFile, dbPath, keepCurrent = true }) {
     }
     throw error;
   } finally {
-    for (const file of [stagedFile, stagedFile + '-wal', stagedFile + '-shm']) {
-      try { fs.rmSync(file, { force: true }); } catch { /* best-effort staging cleanup */ }
+    if (stagedCreated) {
+      for (const file of [stagedFile, stagedFile + '-wal', stagedFile + '-shm']) {
+        try { fs.rmSync(file, { force: true }); } catch { /* best-effort staging cleanup */ }
+      }
     }
   }
 }

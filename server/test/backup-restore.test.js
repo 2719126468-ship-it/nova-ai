@@ -23,7 +23,7 @@ function readRecords(file) {
   }
 }
 
-test('restore atomically installs a verified backup and preserves the current WAL database as a rollback point', async (context) => {
+test('restore atomically installs a verified backup and preserves the current database and sidecars as a rollback point', async (context) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-restore-wal-'));
   const sourceFile = path.join(directory, 'source.sqlite');
   const targetFile = path.join(directory, 'target.sqlite');
@@ -33,7 +33,7 @@ test('restore atomically installs a verified backup and preserves the current WA
 
   context.after(() => {
     for (const database of [source, target]) {
-      try { database?.close(); } catch { /* cleanup after the restore simulation */ }
+      try { database?.close(); } catch { /* cleanup */ }
     }
     fs.rmSync(directory, { recursive: true, force: true });
   });
@@ -48,12 +48,21 @@ test('restore atomically installs a verified backup and preserves the current WA
   assert.ok(fs.existsSync(backup.file));
   assert.ok(fs.existsSync(backup.file + '.json'));
 
+  // A real deployment stops the API before restore. Close the test handles,
+  // then recreate empty sidecar entries to verify they move with the old file.
+  source.close();
+  source = null;
+  target.close();
+  target = null;
+  fs.writeFileSync(targetFile + '-wal', '');
+  fs.writeFileSync(targetFile + '-shm', '');
+
   const restored = restoreDatabase({ backupFile: backup.file, dbPath: targetFile, keepCurrent: true });
   assert.equal(restored.ok, true);
   assert.ok(restored.previousFile);
   assert.ok(fs.existsSync(restored.previousFile));
-  assert.ok(fs.existsSync(restored.previousFile + '-wal'), 'the old WAL must move with the rollback database');
-  assert.ok(fs.existsSync(restored.previousFile + '-shm'), 'the old shared-memory file must move with the rollback database');
+  assert.ok(fs.existsSync(restored.previousFile + '-wal'), 'the old WAL sidecar must move with the rollback database');
+  assert.ok(fs.existsSync(restored.previousFile + '-shm'), 'the old shared-memory sidecar must move with the rollback database');
   assert.deepEqual(readRecords(targetFile), ['backup-record']);
   assert.deepEqual(readRecords(restored.previousFile), ['live-record']);
 });
