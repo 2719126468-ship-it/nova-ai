@@ -60,7 +60,7 @@ export async function backupDatabase({ dbPath, outDir, keep = 7 }) {
   } finally {
     source.close();
   }
-  const report = verifyDatabase(file);
+  const report = verifyDatabase(file, { cleanupSidecars: true });
   if (!report.ok) {
     fs.rmSync(file, { force: true });
     throw new Error('BACKUP_INTEGRITY_FAILED: ' + report.integrity);
