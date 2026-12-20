@@ -156,17 +156,12 @@ export function restoreDatabase({ backupFile, dbPath, keepCurrent = true }) {
 
     let retainedPrevious = hasPrevious ? previousFile : null;
     if (!keepCurrent && retainedPrevious) {
-      // Discard the rollback point only after the replacement has passed its
-      // post-install integrity check. If cleanup is blocked, report the retained
-      // path rather than risking the successfully restored database.
-      try {
-        for (const suffix of sidecarSuffixes) fs.rmSync(previousFile + suffix, { force: true });
-        if (movedMain) fs.rmSync(previousFile, { force: true });
-      } catch {
-        // A leftover rollback file is safer than turning a successful restore
-        // into a partially destructive failure.
-      }
-      if (!fs.existsSync(previousFile) && !sidecarSuffixes.some((suffix) => fs.existsSync(previousFile + suffix))) {
+      // A rollback database and its sidecars form one recovery set. Deleting
+      // sidecars one by one can leave an unusable rollback point if a later
+      // unlink fails, so retain the complete set whenever sidecars were moved.
+      // A main-file-only rollback point can be safely removed as one operation.
+      if (movedSidecars.length === 0) {
+        fs.rmSync(previousFile, { force: true });
         retainedPrevious = null;
       }
     }
