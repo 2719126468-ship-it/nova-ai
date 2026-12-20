@@ -87,3 +87,46 @@ test('an invalid backup leaves the configured database and directory contents un
   assert.deepEqual(readRecords(targetFile), ['keep-this-record']);
   assert.deepEqual(fs.readdirSync(directory).sort(), before, 'failed staging must leave no temporary or rollback artifacts');
 });
+
+test('keepCurrent=false retains the complete rollback set when sidecars are present', async (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-restore-retain-sidecars-'));
+  const sourceFile = path.join(directory, 'source.sqlite');
+  const targetFile = path.join(directory, 'target.sqlite');
+  const backupDir = path.join(directory, 'backups');
+  let source;
+  let target;
+
+  context.after(() => {
+    for (const database of [source, target]) {
+      try { database?.close(); } catch { /* cleanup */ }
+    }
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  source = createRecordsDatabase(sourceFile, 'replacement-record');
+  target = createRecordsDatabase(targetFile, 'rollback-record');
+  source.close();
+  source = null;
+  target.close();
+  target = null;
+
+  // Model sidecars left by a stopped WAL-mode database. The test verifies
+  // cleanup policy without touching a configured or production database.
+  fs.writeFileSync(targetFile + '-wal', '');
+  fs.writeFileSync(targetFile + '-shm', '');
+  const backup = await backupDatabase({ dbPath: sourceFile, outDir: backupDir, keep: 2 });
+
+  const restored = restoreDatabase({
+    backupFile: backup.file,
+    dbPath: targetFile,
+    keepCurrent: false,
+  });
+
+  assert.equal(restored.ok, true);
+  assert.ok(restored.previousFile, 'the rollback set must be reported as retained');
+  assert.ok(fs.existsSync(restored.previousFile), 'the rollback database must remain intact');
+  assert.ok(fs.existsSync(restored.previousFile + '-wal'), 'the rollback WAL must not be partially deleted');
+  assert.ok(fs.existsSync(restored.previousFile + '-shm'), 'the rollback SHM must not be partially deleted');
+  assert.deepEqual(readRecords(targetFile), ['replacement-record']);
+  assert.deepEqual(readRecords(restored.previousFile), ['rollback-record']);
+});
