@@ -222,11 +222,19 @@ async function main() {
       ).then(() => true).catch(() => false);
       check('Project file upload succeeds from the browser', uploaded);
 
-      const downloadHref = await page.evaluate(() => {
-        const link = [...document.querySelectorAll('.project-file-action')]
-          .find((node) => (node.getAttribute('aria-label') || '').includes('下载'));
-        return link ? link.getAttribute('href') : null;
-      });
+      // The filename can appear in the upload progress label before React has
+      // committed the uploaded row. Wait for the actual download control so this
+      // assertion does not race the state update after a successful upload.
+      const downloadReady = await page.waitForSelector(
+        '.project-file-action[aria-label^="下载 "]',
+        { timeout: 10000 },
+      ).then(() => true).catch(() => false);
+      const downloadHref = downloadReady
+        ? await page.$eval(
+          '.project-file-action[aria-label^="下载 "]',
+          (link) => link.getAttribute('href'),
+        )
+        : null;
       check('Uploaded project file exposes a download link', Boolean(downloadHref), downloadHref || '');
       if (downloadHref) {
         // Fetch from inside the page so the HttpOnly session cookie is applied.
