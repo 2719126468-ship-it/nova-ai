@@ -244,7 +244,10 @@ export async function streamAssistantReply(messages, options = {}) {
       }
 
       buffer += decoder.decode();
-      if (!doneSignal && buffer.trim()) consumeBlock(buffer);
+      if (!doneSignal && buffer.trim()) doneSignal = consumeBlock(buffer);
+      if (!doneSignal) {
+        throw new ProviderRequestError('AI_INVALID_STREAM', 502, '模型服务提前结束了流式响应。');
+      }
     } finally {
       reader.releaseLock();
     }
