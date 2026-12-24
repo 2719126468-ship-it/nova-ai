@@ -788,6 +788,9 @@ test('upstream authentication, rate-limit, server, and empty-stream failures are
       } else if (prompt.includes('provider-malformed')) {
         outgoing.writeHead(200, { 'Content-Type': 'text/event-stream' });
         outgoing.end('data: {not valid json}\n\n');
+      } else if (prompt.includes('provider-truncated')) {
+        outgoing.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        outgoing.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'partial answer' } }] }) + '\n\n');
       } else {
         outgoing.writeHead(200, { 'Content-Type': 'text/event-stream' });
         outgoing.end('data: [DONE]\n\n');
@@ -813,6 +816,7 @@ test('upstream authentication, rate-limit, server, and empty-stream failures are
       ['provider-503', 'AI_PROVIDER_UNAVAILABLE'],
       ['provider-empty', 'AI_EMPTY_RESPONSE'],
       ['provider-malformed', 'AI_INVALID_STREAM'],
+      ['provider-truncated', 'AI_INVALID_STREAM'],
       ['provider-invalid-json', 'AI_INVALID_RESPONSE'],
       ['provider-network-error', 'AI_PROVIDER_UNREACHABLE'],
     ];
