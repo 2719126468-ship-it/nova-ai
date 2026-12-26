@@ -14,8 +14,8 @@ test('Vite dev and preview scripts do not override the loopback host default', (
 
   assert.equal(clientPackage.scripts.dev, 'vite');
   assert.equal(clientPackage.scripts.preview, 'vite preview');
-  assert.doesNotMatch(clientPackage.scripts.dev, /--host(?:=|\\s+)0\\.0\\.0\\.0/);
-  assert.doesNotMatch(clientPackage.scripts.preview, /--host(?:=|\\s+)0\\.0\\.0\\.0/);
-  assert.match(viteConfig, /server:\\s*\\{[^}]*host:\\s*['"]127\\.0\\.0\\.1['"]/s);
-  assert.match(viteConfig, /preview:\\s*\\{[^}]*host:\\s*['"]127\\.0\\.0\\.1['"]/s);
+  assert.doesNotMatch(clientPackage.scripts.dev, /--host(?:=|\s+)0\.0\.0\.0/);
+  assert.doesNotMatch(clientPackage.scripts.preview, /--host(?:=|\s+)0\.0\.0\.0/);
+  assert.match(viteConfig, /server:\s*\{[^}]*host:\s*['"]127\.0\.0\.1['"]/s);
+  assert.match(viteConfig, /preview:\s*\{[^}]*host:\s*['"]127\.0\.0\.1['"]/s);
 });
